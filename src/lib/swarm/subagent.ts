@@ -1,4 +1,4 @@
-import { anthropic } from "@ai-sdk/anthropic";
+import { anthropic } from "../ai/provider";
 import { generateObject, stepCountIs, streamText } from "ai";
 import {
   AgentReportSchema,

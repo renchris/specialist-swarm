@@ -37,7 +37,7 @@ export async function POST(req: Request): Promise<Response> {
   const goal = body.goal;
   const dimensions = body.dimensions;
   const dataRoom = body.dataRoom ?? HELIOS_LABS_DATAROOM;
-  const hasKey = Boolean(process.env.ANTHROPIC_API_KEY);
+  const hasKey = Boolean(process.env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_HACKATHON_API_KEY);
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -47,7 +47,7 @@ export async function POST(req: Request): Promise<Response> {
           controller.enqueue(
             encodeEvent(encoder, {
               type: "error",
-              error: "ANTHROPIC_API_KEY not set. Add it to .env.local and restart the server.",
+              error: "ANTHROPIC_API_KEY (or ANTHROPIC_HACKATHON_API_KEY) not set. Add it to .env.local and restart the server.",
             }),
           );
           controller.close();

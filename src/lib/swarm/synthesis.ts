@@ -1,4 +1,4 @@
-import { anthropic } from "@ai-sdk/anthropic";
+import { anthropic } from "../ai/provider";
 import { generateObject } from "ai";
 import { SynthesisSchema, type AgentReport, type PlannerAgent, type Synthesis } from "./types";
 
