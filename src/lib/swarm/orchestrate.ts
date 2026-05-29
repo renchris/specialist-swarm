@@ -5,27 +5,53 @@ import { synthesize } from "./synthesis";
 import type {
   AgentReport,
   PlannerAgent,
+  PlannerPlan,
   SwarmDocument,
   SwarmEvent,
   TraceStep,
 } from "./types";
 
+const CONCURRENCY = Number(process.env.SWARM_CONCURRENCY ?? "5"); // OTPM-bound; 3 for Tier 1
+
+async function* withConcurrency<T>(tasks: (() => Promise<T>)[], limit: number): AsyncGenerator<T> {
+  let active = 0,
+    idx = 0;
+  const pending: Promise<T>[] = [];
+  const start = () => {
+    while (active < limit && idx < tasks.length) {
+      active++;
+      const p = tasks[idx++]().finally(() => {
+        active--;
+        start();
+      });
+      pending.push(p);
+    }
+  };
+  start();
+  for (const p of pending) yield await p; // each task catches internally → never rejects
+}
+
 export async function* orchestrateSwarm(opts: {
   goal: string;
   dimensions?: string[];
   dataRoom: SwarmDocument[];
+  plan?: PlannerPlan;
 }): AsyncGenerator<SwarmEvent> {
   const sessionId = shortId("sess");
   yield { type: "session", sessionId, goal: opts.goal };
 
-  // Phase 1: planner
-  yield { type: "planner.thinking", text: "Decomposing your goal into orthogonal domain subagents…" };
-  let plan;
-  try {
-    plan = await planSwarm({ goal: opts.goal, dataRoom: opts.dataRoom, dimensions: opts.dimensions });
-  } catch (err) {
-    yield { type: "error", error: `Planner failed: ${(err as Error).message}` };
-    return;
+  // Phase 1: planner (skip when a preset plan is supplied via HITL review)
+  let plan: PlannerPlan;
+  if (opts.plan) {
+    plan = opts.plan;
+  } else {
+    yield { type: "planner.thinking", text: "Decomposing your goal into orthogonal domain subagents…" };
+    try {
+      plan = await planSwarm({ goal: opts.goal, dataRoom: opts.dataRoom, dimensions: opts.dimensions });
+    } catch (err) {
+      yield { type: "error", error: `Planner failed: ${(err as Error).message}` };
+      return;
+    }
   }
   yield { type: "planner.plan", plan };
 
@@ -46,7 +72,9 @@ export async function* orchestrateSwarm(opts: {
     }
   }
 
-  const subagentPromises: Promise<SubResult>[] = plan.agents.map(async (agent: PlannerAgent) => {
+  const tasks = plan.agents.map((agent: PlannerAgent) => async (): Promise<SubResult> => {
+    let toolCalls = 0,
+      findingsSeen = 0;
     push(agent.id, { type: "agent.start", agentId: agent.id });
     try {
       const report = await runSubagent({
@@ -65,6 +93,14 @@ export async function* orchestrateSwarm(opts: {
               meta: { name, input },
             };
             push(agent.id, { type: "agent.tool_call", agentId: agent.id, step });
+            toolCalls++;
+            push(agent.id, {
+              type: "agent.progress",
+              agentId: agent.id,
+              toolCallCount: toolCalls,
+              findingCount: findingsSeen,
+              heartbeatTs: Date.now(),
+            });
           },
           onToolResult: ({ name, output }) => {
             const step: TraceStep = {
@@ -78,6 +114,7 @@ export async function* orchestrateSwarm(opts: {
             push(agent.id, { type: "agent.tool_result", agentId: agent.id, step });
           },
           onFinding: (finding) => {
+            findingsSeen++;
             const step: TraceStep = {
               id: shortId("tr"),
               ts: Date.now(),
@@ -108,9 +145,17 @@ export async function* orchestrateSwarm(opts: {
       return { agentId: agent.id, error: msg };
     } finally {
       // signal end-of-stream for this agent
-      push(agent.id, { type: "agent.error", agentId: agent.id, error: "__END__" });
+      push(agent.id, { type: "agent.done", agentId: agent.id });
     }
   });
+
+  // Drive the agent tasks through the bounded-concurrency pool while the
+  // round-robin drain below interleaves their events. Each task catches
+  // internally, so the pool never rejects; results are collected for synthesis.
+  const results: SubResult[] = [];
+  const poolDone = (async () => {
+    for await (const r of withConcurrency(tasks, CONCURRENCY)) results.push(r);
+  })();
 
   // Round-robin drain across agents to interleave events
   const liveAgents = new Set(plan.agents.map((a) => a.id));
@@ -120,7 +165,8 @@ export async function* orchestrateSwarm(opts: {
       const q = queues.get(id);
       if (q && q.length > 0) {
         const evt = q.shift()!;
-        if (evt.type === "agent.error" && evt.error === "__END__") {
+        if (evt.type === "agent.done") {
+          yield evt;
           liveAgents.delete(id);
         } else {
           yield evt;
@@ -142,14 +188,15 @@ export async function* orchestrateSwarm(opts: {
     }
   }
 
-  const results = await Promise.all(subagentPromises);
+  await poolDone;
   const reports: Record<string, AgentReport> = {};
   for (const r of results) if (r.report) reports[r.agentId] = r.report;
+  const failedAgents = results.filter((r) => r.error).map((r) => r.agentId);
 
   // Phase 3: synthesis
   yield { type: "synthesis.start" };
   try {
-    const synthesis = await synthesize({ goal: opts.goal, agents: plan.agents, reports });
+    const synthesis = await synthesize({ goal: opts.goal, agents: plan.agents, reports, failedAgents });
     yield { type: "synthesis.complete", synthesis };
   } catch (err) {
     yield { type: "error", error: `Synthesis failed: ${(err as Error).message}` };

@@ -8,8 +8,9 @@ export async function synthesize(opts: {
   goal: string;
   agents: PlannerAgent[];
   reports: Record<string, AgentReport>;
+  failedAgents?: string[];
 }): Promise<Synthesis> {
-  const { goal, agents, reports } = opts;
+  const { goal, agents, reports, failedAgents } = opts;
 
   const blocks = agents
     .map((a) => {
@@ -37,6 +38,11 @@ Discipline:
 - topRisks and topStrengths are the 3-7 most important across all agents — sharp, one-liners.
 - goRecommendation reflects evidence weight, not optimism.`;
 
+  const failedNote =
+    failedAgents && failedAgents.length > 0
+      ? `\n\nNote: these agents returned no findings (exclude from the deck or flag as gaps): ${failedAgents.join(", ")}.`
+      : "";
+
   const prompt = `User goal:
 """
 ${goal}
@@ -46,7 +52,7 @@ Subagent reports:
 
 ${blocks}
 
-Now produce the final synthesis.`;
+Now produce the final synthesis.${failedNote}`;
 
   const { object } = await generateObject({
     model: anthropic(SYNTH_MODEL),
