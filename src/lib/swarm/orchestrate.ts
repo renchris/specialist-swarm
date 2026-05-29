@@ -1,0 +1,159 @@
+import { shortId } from "@/lib/utils";
+import { planSwarm } from "./planner";
+import { runSubagent } from "./subagent";
+import { synthesize } from "./synthesis";
+import type {
+  AgentReport,
+  PlannerAgent,
+  SwarmDocument,
+  SwarmEvent,
+  TraceStep,
+} from "./types";
+
+export async function* orchestrateSwarm(opts: {
+  goal: string;
+  dimensions?: string[];
+  dataRoom: SwarmDocument[];
+}): AsyncGenerator<SwarmEvent> {
+  const sessionId = shortId("sess");
+  yield { type: "session", sessionId, goal: opts.goal };
+
+  // Phase 1: planner
+  yield { type: "planner.thinking", text: "Decomposing your goal into orthogonal domain subagents…" };
+  let plan;
+  try {
+    plan = await planSwarm({ goal: opts.goal, dataRoom: opts.dataRoom, dimensions: opts.dimensions });
+  } catch (err) {
+    yield { type: "error", error: `Planner failed: ${(err as Error).message}` };
+    return;
+  }
+  yield { type: "planner.plan", plan };
+
+  // Phase 2: parallel subagents — but yield events as they come
+  type SubResult = { agentId: string; report?: AgentReport; error?: string };
+
+  const queues = new Map<string, SwarmEvent[]>();
+  const waiters = new Map<string, () => void>();
+
+  function push(agentId: string, evt: SwarmEvent) {
+    const q = queues.get(agentId) ?? [];
+    q.push(evt);
+    queues.set(agentId, q);
+    const w = waiters.get(agentId);
+    if (w) {
+      waiters.delete(agentId);
+      w();
+    }
+  }
+
+  const subagentPromises: Promise<SubResult>[] = plan.agents.map(async (agent: PlannerAgent) => {
+    push(agent.id, { type: "agent.start", agentId: agent.id });
+    try {
+      const report = await runSubagent({
+        goal: opts.goal,
+        agent,
+        dataRoom: opts.dataRoom,
+        cb: {
+          onText: (delta) => push(agent.id, { type: "agent.text", agentId: agent.id, delta }),
+          onToolCall: ({ name, input }) => {
+            const step: TraceStep = {
+              id: shortId("tr"),
+              ts: Date.now(),
+              kind: "tool_call",
+              label: name,
+              detail: JSON.stringify(input).slice(0, 400),
+              meta: { name, input },
+            };
+            push(agent.id, { type: "agent.tool_call", agentId: agent.id, step });
+          },
+          onToolResult: ({ name, output }) => {
+            const step: TraceStep = {
+              id: shortId("tr"),
+              ts: Date.now(),
+              kind: "tool_result",
+              label: `${name} → ok`,
+              detail: JSON.stringify(output).slice(0, 400),
+              meta: { name, output },
+            };
+            push(agent.id, { type: "agent.tool_result", agentId: agent.id, step });
+          },
+          onFinding: (finding) => {
+            const step: TraceStep = {
+              id: shortId("tr"),
+              ts: Date.now(),
+              kind: "finding",
+              label: `${finding.category}${finding.severity ? "/" + finding.severity : ""}`,
+              detail: finding.claim,
+              meta: { finding },
+            };
+            push(agent.id, { type: "agent.finding", agentId: agent.id, finding, step });
+          },
+          onArtifact: (artifact) => {
+            const step: TraceStep = {
+              id: shortId("tr"),
+              ts: Date.now(),
+              kind: "artifact",
+              label: `${artifact.kind}: ${artifact.title}`,
+              meta: { artifact },
+            };
+            push(agent.id, { type: "agent.artifact", agentId: agent.id, artifact, step });
+          },
+        },
+      });
+      push(agent.id, { type: "agent.report", agentId: agent.id, report });
+      return { agentId: agent.id, report };
+    } catch (err) {
+      const msg = (err as Error).message;
+      push(agent.id, { type: "agent.error", agentId: agent.id, error: msg });
+      return { agentId: agent.id, error: msg };
+    } finally {
+      // signal end-of-stream for this agent
+      push(agent.id, { type: "agent.error", agentId: agent.id, error: "__END__" });
+    }
+  });
+
+  // Round-robin drain across agents to interleave events
+  const liveAgents = new Set(plan.agents.map((a) => a.id));
+  while (liveAgents.size > 0) {
+    let progressed = false;
+    for (const id of Array.from(liveAgents)) {
+      const q = queues.get(id);
+      if (q && q.length > 0) {
+        const evt = q.shift()!;
+        if (evt.type === "agent.error" && evt.error === "__END__") {
+          liveAgents.delete(id);
+        } else {
+          yield evt;
+        }
+        progressed = true;
+      }
+    }
+    if (!progressed) {
+      // wait for any waker
+      const waitFor = Array.from(liveAgents).map(
+        (id) =>
+          new Promise<void>((resolve) => {
+            const q = queues.get(id);
+            if (q && q.length > 0) return resolve();
+            waiters.set(id, resolve);
+          }),
+      );
+      await Promise.race([Promise.race(waitFor), new Promise((r) => setTimeout(r, 200))]);
+    }
+  }
+
+  const results = await Promise.all(subagentPromises);
+  const reports: Record<string, AgentReport> = {};
+  for (const r of results) if (r.report) reports[r.agentId] = r.report;
+
+  // Phase 3: synthesis
+  yield { type: "synthesis.start" };
+  try {
+    const synthesis = await synthesize({ goal: opts.goal, agents: plan.agents, reports });
+    yield { type: "synthesis.complete", synthesis };
+  } catch (err) {
+    yield { type: "error", error: `Synthesis failed: ${(err as Error).message}` };
+  }
+
+  yield { type: "done" };
+}
