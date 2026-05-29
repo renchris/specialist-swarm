@@ -8,46 +8,14 @@ import { Logo } from "@/components/Logo";
 import { GoalInput } from "@/components/GoalInput";
 import { DataRoomPanel } from "@/components/DataRoomPanel";
 import { HELIOS_LABS_DATAROOM } from "@/lib/dataroom/sample";
-import { useSwarm, type AgentState, type AgentStatus } from "@/hooks/useSwarm";
-import type { PlannerAgent, PlannerPlan, Synthesis } from "@/lib/swarm/types";
+import { useSwarm, type AgentStatus } from "@/hooks/useSwarm";
+import type { PlannerAgent } from "@/lib/swarm/types";
+import { AgentTabs } from "@/components/AgentTabs";
+import { AgentPanel } from "@/components/AgentPanel";
+import { SynthesisPanel } from "@/components/SynthesisPanel";
 
-// NOTE: swarm-panels teammate authors these components in wave 2.
-// Local stubs keep typecheck green pre-merge. Lead replaces the stub
-// declarations below with real imports at merge time:
-//   import { AgentTabs } from "@/components/AgentTabs";
-//   import { AgentPanel } from "@/components/AgentPanel";
-//   import { SynthesisPanel } from "@/components/SynthesisPanel";
 type SynthesisTabId = "__synthesis__";
 const SYNTHESIS_TAB: SynthesisTabId = "__synthesis__";
-
-interface AgentTabsProps {
-  agents: PlannerAgent[];
-  activeId: string | null;
-  onSelect: (id: string) => void;
-  statuses: Record<string, AgentStatus>;
-  findingsCounts: Record<string, number>;
-  hasSynthesis: boolean;
-}
-function AgentTabs(_props: AgentTabsProps) {
-  return null;
-}
-
-interface AgentPanelProps {
-  state: AgentState;
-  plannerPlan: PlannerPlan | null;
-}
-function AgentPanel(_props: AgentPanelProps) {
-  return null;
-}
-
-interface SynthesisPanelProps {
-  synthesis: Synthesis | null;
-  synthesisText: string;
-  agents: AgentState[];
-}
-function SynthesisPanel(_props: SynthesisPanelProps) {
-  return null;
-}
 
 function statusToChat(status: "idle" | "running" | "done" | "error"): ChatStatus {
   if (status === "running") return "streaming";
@@ -116,11 +84,6 @@ export default function RunPage() {
     for (const id of state.agentOrder) out[id] = state.agents[id]!.findings.length;
     return out;
   }, [state.agentOrder, state.agents]);
-  const agentStates = useMemo<AgentState[]>(
-    () => state.agentOrder.map((id) => state.agents[id]!),
-    [state.agentOrder, state.agents],
-  );
-
   const showSynthesis = activeId === SYNTHESIS_TAB;
   const activeAgent =
     activeId && activeId !== SYNTHESIS_TAB ? state.agents[activeId] : null;
@@ -200,15 +163,14 @@ export default function RunPage() {
             {hasStarted && !state.plan && !state.globalError && (
               <PlanningState text={state.plannerThinking} />
             )}
-            {hasStarted && state.plan && showSynthesis && (
-              <SynthesisPanel
-                synthesis={state.synthesis}
-                synthesisText={state.synthesisText}
-                agents={agentStates}
-              />
+            {hasStarted && state.plan && showSynthesis && state.synthesis && (
+              <SynthesisPanel synthesis={state.synthesis} agents={agents} />
+            )}
+            {hasStarted && state.plan && showSynthesis && !state.synthesis && (
+              <SynthesizingState text={state.synthesisText} />
             )}
             {hasStarted && state.plan && !showSynthesis && activeAgent && (
-              <AgentPanel state={activeAgent} plannerPlan={state.plan} />
+              <AgentPanel state={activeAgent} plan={state.plan} />
             )}
             {hasStarted && state.plan && !showSynthesis && !activeAgent && (
               <WaitingForAgent />
@@ -250,6 +212,20 @@ function WaitingForAgent() {
   return (
     <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
       Waiting for the first agent to start…
+    </div>
+  );
+}
+
+function SynthesizingState({ text }: { text: string }) {
+  return (
+    <div className="flex h-full flex-col gap-3 p-6">
+      <div className="flex items-center gap-2 text-muted-foreground text-sm">
+        <span className="size-1.5 rounded-full bg-primary pulse-dot" />
+        Synthesizing the deck…
+      </div>
+      <pre className="prose-tight overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-xs">
+        {text || "Integrating every subagent's findings into a slide outline…"}
+      </pre>
     </div>
   );
 }
