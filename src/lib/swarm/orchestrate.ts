@@ -1,5 +1,5 @@
 import { shortId } from "@/lib/utils";
-import { planSwarm } from "./planner";
+import { planSwarm, planSwarmStream } from "./planner";
 import { runSubagent } from "./subagent";
 import { synthesize } from "./synthesis";
 import type {
@@ -46,12 +46,54 @@ export async function* orchestrateSwarm(opts: {
     plan = opts.plan;
   } else {
     yield { type: "planner.thinking", text: "Decomposing your goal into orthogonal domain subagents…" };
-    try {
-      plan = await planSwarm({ goal: opts.goal, dataRoom: opts.dataRoom, dimensions: opts.dimensions });
-    } catch (err) {
-      yield { type: "error", error: `Planner failed: ${(err as Error).message}` };
+    // Stream the roster: emit each specialist as the planner produces it (live reveal),
+    // then lock the full plan. Producer (planSwarmStream) runs concurrently; this generator
+    // drains proposed agents and yields planner.agent_proposed as they arrive.
+    const proposed: PlannerAgent[] = [];
+    let wake: (() => void) | null = null;
+    const bump = () => {
+      const w = wake;
+      wake = null;
+      w?.();
+    };
+    let planningDone = false;
+    let planErr: Error | null = null;
+    let streamedPlan: PlannerPlan | null = null;
+    void planSwarmStream(
+      { goal: opts.goal, dataRoom: opts.dataRoom, dimensions: opts.dimensions },
+      (agent) => {
+        proposed.push(agent);
+        bump();
+      },
+    )
+      .then((p) => {
+        streamedPlan = p;
+      })
+      .catch((e) => {
+        planErr = e as Error;
+      })
+      .finally(() => {
+        planningDone = true;
+        bump();
+      });
+
+    let emitted = 0;
+    while (true) {
+      while (emitted < proposed.length) {
+        yield { type: "planner.agent_proposed", agent: proposed[emitted], index: emitted, totalHint: proposed.length };
+        emitted++;
+      }
+      if (planningDone) break;
+      await new Promise<void>((r) => {
+        wake = r;
+        setTimeout(r, 150);
+      });
+    }
+    if (planErr || !streamedPlan) {
+      yield { type: "error", error: `Planner failed: ${(planErr as Error | null)?.message ?? "no plan produced"}` };
       return;
     }
+    plan = streamedPlan;
   }
   yield { type: "planner.plan", plan };
 
