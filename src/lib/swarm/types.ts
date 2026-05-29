@@ -17,13 +17,19 @@ export const PlannerAgentSchema = z.object({
   focusQuestions: z.array(z.string()).min(2).max(6),
   deliverables: z.array(z.string()).min(1).max(4),
   slideHint: z.string().describe("Suggested slide title this agent should support"),
+  dependsOn: z.array(z.string()).optional().describe("IDs of agents that must finish first (DAG edges)"),
+  phase: z.number().int().min(0).optional().describe("Execution wave: 0=first parallel batch"),
+  lane: z.string().optional().describe("Visual grouping label for the orchestration view"),
+  estimatedSteps: z.number().int().optional().describe("Planner hint for the progress denominator"),
 });
 export type PlannerAgent = z.infer<typeof PlannerAgentSchema>;
 
 export const PlannerPlanSchema = z.object({
   restatement: z.string().describe("One-paragraph restatement of the user's goal in your own words"),
   approach: z.string().describe("How the swarm will tackle this — 2-3 sentences"),
-  agents: z.array(PlannerAgentSchema).min(3).max(8),
+  agents: z.array(PlannerAgentSchema).min(3).max(16),
+  maxAgents: z.number().int().min(3).max(16).optional().describe("Upper bound for the roster"),
+  approvalRequired: z.boolean().optional().default(false).describe("Emit plan.awaiting_approval before launching"),
 });
 export type PlannerPlan = z.infer<typeof PlannerPlanSchema>;
 
@@ -95,4 +101,12 @@ export type SwarmEvent =
   | { type: "synthesis.text"; delta: string }
   | { type: "synthesis.complete"; synthesis: Synthesis }
   | { type: "done" }
-  | { type: "error"; error: string };
+  | { type: "error"; error: string }
+  | { type: "agent.done"; agentId: string }
+  | { type: "planner.agent_proposed"; agent: PlannerAgent; index: number; totalHint?: number }
+  | { type: "plan.awaiting_approval"; plan: PlannerPlan }
+  | { type: "plan.approved"; plan: PlannerPlan }
+  | { type: "plan.updated"; plan: PlannerPlan; reason: "user_edit" | "agent_added" | "agent_removed" }
+  | { type: "agent.progress"; agentId: string; toolCallCount: number; findingCount: number; heartbeatTs: number }
+  | { type: "agent.spawned"; agent: PlannerAgent; triggeredBy?: string }
+  | { type: "agent.cancelled"; agentId: string; reason: string };

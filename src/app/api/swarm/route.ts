@@ -1,6 +1,6 @@
 import { orchestrateSwarm } from "@/lib/swarm/orchestrate";
 import { HELIOS_LABS_DATAROOM } from "@/lib/dataroom/sample";
-import type { SwarmDocument, SwarmEvent } from "@/lib/swarm/types";
+import type { PlannerPlan, SwarmDocument, SwarmEvent } from "@/lib/swarm/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +10,7 @@ interface SwarmRequestBody {
   goal: string;
   dimensions?: string[];
   dataRoom?: SwarmDocument[];
+  plan?: PlannerPlan;
 }
 
 function encodeEvent(encoder: TextEncoder, evt: SwarmEvent): Uint8Array {
@@ -53,7 +54,7 @@ export async function POST(req: Request): Promise<Response> {
           controller.close();
           return;
         }
-        for await (const evt of orchestrateSwarm({ goal, dimensions, dataRoom })) {
+        for await (const evt of orchestrateSwarm({ goal, dimensions, dataRoom, plan: body.plan })) {
           controller.enqueue(encodeEvent(encoder, evt));
         }
       } catch (err) {
