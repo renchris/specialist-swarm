@@ -53,6 +53,49 @@ The bundled demo data room is a fictional Series B AI-infra startup, **Helios La
 
 ---
 
+## Demo walkthrough — produce a Series B IC deck in ~90 seconds
+
+Six steps take you from a blank goal box to a go/no-go slide outline backed by traceable evidence. Each step proves a different layer of the pipeline is live (planner → swarm → synthesis), so you can verify the system end-to-end without leaving the UI.
+
+### 1. Boot the dev server to expose the runner at `http://localhost:3001/run`.
+
+```bash
+PATH="./.bin:$PATH" PORT=3001 npm run dev   # node 22 via bundled .bin/, port 3001 to avoid collisions
+```
+*Proves:* Next.js shell + `/api/swarm` route compile clean; landing at `/` and runner at `/run` return 200.
+
+### 2. Click **Use sample goal** to load the Series B TDD prompt over the 7-doc Helios Labs corpus.
+
+Goal text comes from `SAMPLE_GOAL` (`src/lib/dataroom/sample-goal.ts`); the seven docs (Inventory, Architecture, Data, Security, Scalability, Ops, Cost) come from `HELIOS_LABS_DATAROOM` (`src/lib/dataroom/sample.ts`).
+*Proves:* the bundled fixture data loads — the only placeholder layer in the demo.
+
+### 3. Press **Run** to fire the SSE swarm; the Planner streams its decomposition in ~3–5 seconds and spawns 3–7 subagent tabs on the left rail.
+
+Under the hood: `POST /api/swarm` → `orchestrateSwarm()` → Phase 1 `generateObject(PlannerPlanSchema)` against `claude-sonnet-4-6` → SSE events `session` → `planner.thinking` → `planner.plan`.
+*Proves:* the live Anthropic API is reasoning over the goal — tabs are derived, not hard-coded.
+
+### 4. Click any subagent tab to inspect the streaming canvas, real tool calls, structured findings, and artifacts.
+
+Each tab shows four views populated by Phase 2 `streamText` w/ `stopWhen(stepCountIs(14))`:
+- **Canvas** — token-by-token reasoning from the agent.
+- **Trace** — every `tool_call` / `tool_result` for `listDocuments`, `searchDataRoom`, `readDocument` (`src/lib/swarm/tools.ts`), timestamped.
+- **Findings** — `recordFinding` outputs with severity (low / medium / high / critical) + the source doc citation.
+- **Artifacts** — `recordArtifact` outputs: tables, mermaid diagrams, IC-style slide snippets.
+
+*Proves:* every claim ladders back to a document the agent actually opened — full traceability.
+
+### 5. Open the **Synthesis** tab (pinned at the rail bottom) to read the final IC slide deck with go/no-go, top risks, top strengths.
+
+Phase 3 `generateObject(SynthesisSchema)` against `claude-opus-4-7` ingests every subagent's `AgentReport` and emits `synthesis.start` → `synthesis.text` → `synthesis.complete`.
+*Proves:* a higher-tier model integrates the swarm's output into a single slide-ready artifact.
+
+### 6. Swap `HELIOS_LABS_DATAROOM` in `src/lib/dataroom/sample.ts` for your own `SwarmDocument[]` to reuse the pipeline on a different corpus.
+
+The schemas in `src/lib/swarm/types.ts` are generic over findings + artifacts + slide bullets — not TDD-specific.
+*Proves:* the swarm is a reusable synthesis engine, not a bespoke TDD app.
+
+---
+
 ## Architecture
 
 ```mermaid
