@@ -4,6 +4,8 @@ A planner-orchestrated **synthetic swarm** for synthesis-heavy work like technic
 
 Built for the agent-build hackathon. Spec: [github.com/rosscrooke/specialist-swarm](https://github.com/rosscrooke/specialist-swarm).
 
+![Landing page — Synthetic swarm for technical due diligence](./public/screenshots/00-landing.png)
+
 ---
 
 ## What it does
@@ -15,6 +17,8 @@ Built for the agent-build hackathon. Spec: [github.com/rosscrooke/specialist-swa
 5. You see all of it live: a **tab per subagent** on the left rail, a streaming canvas + trace log + findings + artifacts per tab, and a final **Synthesis** tab with the deck.
 
 Every tool call, every finding, every artifact is timestamped and inspectable — full end-to-end **traceability**: see exactly which document a subagent read and which claim it made off it.
+
+![Live swarm — agent tabs on the left, streaming canvas + trace log on the right](./public/screenshots/03-swarm-running.png)
 
 ---
 
@@ -83,6 +87,8 @@ Each tab shows four views populated by Phase 2 `streamText` w/ `stopWhen(stepCou
 - **Artifacts** — `recordArtifact` outputs: tables, mermaid diagrams, IC-style slide snippets.
 
 *Proves:* every claim ladders back to a document the agent actually opened — full traceability.
+
+![Trace log — every `tool_call`, `finding`, and `artifact` timestamped inline](./public/screenshots/04-subagent-findings.png)
 
 ### 5. Open the **Synthesis** tab (pinned at the rail bottom) to read the final IC slide deck with go/no-go, top risks, top strengths.
 
