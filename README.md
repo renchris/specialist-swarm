@@ -35,8 +35,8 @@ Every tool call, every finding, every artifact is timestamped and inspectable â€
 ## Run locally
 
 ```bash
-git clone https://github.com/renchris/agent-build-hackathon
-cd agent-build-hackathon
+git clone https://github.com/renchris/specialist-swarm
+cd specialist-swarm
 npm install
 cp .env.local.example .env.local   # then add your ANTHROPIC_API_KEY
 npm run dev
